@@ -108,14 +108,17 @@ api.interceptors.response.use(
 
 export function getApiErrorMessage(err: unknown, fallback = 'An unexpected error occurred.'): string {
   if (axios.isAxiosError(err)) {
+    const errors = err.response?.data?.errors;
     const detail = err.response?.data?.detail;
+    if (typeof detail === 'string' && detail !== 'Validation failed for request payload.') {
+      return detail;
+    }
+    if (Array.isArray(errors) && errors.length > 0) {
+      return errors.map((e: { msg?: string }) => String(e.msg || 'Validation error').replace(/^Value error,\s*/i, '')).join('; ');
+    }
     if (typeof detail === 'string') return detail;
     if (Array.isArray(detail) && detail.length > 0) {
       return detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
-    }
-    const errors = err.response?.data?.errors;
-    if (Array.isArray(errors) && errors.length > 0) {
-      return errors.map((e: { msg?: string }) => e.msg || 'Validation error').join('; ');
     }
     return err.message || fallback;
   }

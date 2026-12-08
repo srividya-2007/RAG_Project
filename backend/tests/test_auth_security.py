@@ -87,3 +87,20 @@ def test_password_reset_flow(client):
         json={"email": "reset_user@example.com", "password": "NewStrongPassword123!"},
     )
     assert login_new.status_code == 200
+
+
+def test_weak_password_validation_returns_422_not_500(client):
+    resp = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Weak Pass User",
+            "email": "weakpass@example.com",
+            "password": "12345678",
+            "confirm_password": "12345678",
+            "organization_name": "Test Org",
+            "role": "researcher",
+            "terms_accepted": True,
+        },
+    )
+    assert resp.status_code == 422
+    assert "uppercase" in resp.json()["detail"].lower()
