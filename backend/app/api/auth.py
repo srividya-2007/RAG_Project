@@ -31,6 +31,7 @@ from app.services.auth_service import (
     request_password_reset,
     reset_password_with_token,
     rotate_refresh_token,
+    send_verification_email,
     signup_user,
     user_to_public_response,
     verify_email_token,
@@ -195,7 +196,8 @@ def resend_verification(
         user.verification_token_hash = hash_token(raw_token)
         user.verification_token_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
         db.commit()
-        if settings.environment == "development" and settings.dev_show_auth_tokens:
+        sent = send_verification_email(user.email, user.full_name, raw_token)
+        if not sent and settings.environment == "development" and settings.dev_show_auth_tokens:
             dev_token = raw_token
     resp: dict = {"message": "If the account exists and is unverified, a verification token was generated."}
     if dev_token:

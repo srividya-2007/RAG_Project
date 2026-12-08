@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
-    smtp_from_email: str = "noreply@researchiq.local"
+    smtp_from_email: str = "noreply@researchiq.org"
 
     # Admin provisioning
     admin_provision_secret: str = "change-this-admin-provision-secret"
@@ -125,6 +125,13 @@ class Settings(BaseSettings):
         }
         return bool(mapping.get(target, "").strip())
 
+    def is_smtp_configured(self) -> bool:
+        if not self.smtp_host.strip():
+            return False
+        if self.smtp_user.strip() and not self.smtp_password.strip():
+            return False
+        return True
+
     def missing_env_vars_summary(self) -> List[dict]:
         """Return safe diagnostics describing required env vars without exposing secrets."""
         items = []
@@ -161,12 +168,17 @@ class Settings(BaseSettings):
                     "impact": "External Web Research Agent cannot query live web sources without a configured search API key.",
                 }
             )
-        if not self.smtp_host.strip():
+        if not self.is_smtp_configured():
+            missing_smtp_vars = (
+                "SMTP_PASSWORD (Gmail App Password)"
+                if self.smtp_host.strip() and self.smtp_user.strip() and not self.smtp_password.strip()
+                else "SMTP_HOST, SMTP_USER, SMTP_PASSWORD"
+            )
             items.append(
                 {
                     "component": "Email Delivery (SMTP)",
                     "provider": "smtp",
-                    "required_env_var": "SMTP_HOST, SMTP_USER, SMTP_PASSWORD",
+                    "required_env_var": missing_smtp_vars,
                     "configured": False,
                     "impact": "Verification and password reset emails are recorded in server logs / dev outbox preview instead of being sent via SMTP.",
                 }

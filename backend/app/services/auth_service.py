@@ -73,26 +73,72 @@ def _load_full_user(db: Session, user_id: uuid.UUID) -> User:
     return db.execute(stmt).scalar_one()
 
 
-def _send_email_if_configured(to_email: str, subject: str, body: str) -> bool:
+def _send_email_if_configured(
+    to_email: str, subject: str, body: str, html_body: Optional[str] = None
+) -> bool:
     settings = get_settings()
-    if not settings.smtp_host.strip():
-        logger.info("SMTP not configured; email to %s (%s) was not dispatched.", to_email, subject)
+    if not settings.is_smtp_configured():
+        logger.info(
+            "SMTP not fully configured (host=%r, user=%r, password_set=%s); email to %s (%s) was not dispatched.",
+            settings.smtp_host,
+            settings.smtp_user,
+            bool(settings.smtp_password.strip()),
+            to_email,
+            subject,
+        )
         return False
+
+    sender_email = (settings.smtp_from_email or settings.smtp_user or "noreply@researchiq.org").strip()
     msg = EmailMessage()
-    msg["From"] = settings.smtp_from_email
+    msg["From"] = f"ResearchIQ <{sender_email}>"
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
+
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as server:
-            server.starttls()
-            if settings.smtp_user and settings.smtp_password:
-                server.login(settings.smtp_user, settings.smtp_password)
-            server.send_message(msg)
+        if settings.smtp_port == 465:
+            with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+                if settings.smtp_user and settings.smtp_password:
+                    server.login(settings.smtp_user, settings.smtp_password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                if settings.smtp_user and settings.smtp_password:
+                    server.login(settings.smtp_user, settings.smtp_password)
+                server.send_message(msg)
+        logger.info("Sent email (%s) from %s to %s", subject, sender_email, to_email)
         return True
     except Exception as exc:
         logger.warning("SMTP dispatch failed for %s: %s", to_email, exc)
         return False
+
+
+def send_verification_email(to_email: str, full_name: str, raw_token: str) -> bool:
+    settings = get_settings()
+    verify_url = f"{settings.frontend_url}/verify-email?token={raw_token}"
+    plain = (
+        f"Hello {full_name},\n\n"
+        f"Verify your ResearchIQ email address by opening:\n{verify_url}\n\n"
+        "This link expires in 24 hours."
+    )
+    html = (
+        f"<div style='font-family:Inter,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;"
+        f"border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;'>"
+        f"<h2 style='color:#14532D;margin-top:0;'>Verify your ResearchIQ account</h2>"
+        f"<p style='color:#334155;font-size:14px;'>Hello {full_name},</p>"
+        f"<p style='color:#334155;font-size:14px;'>Confirm your email address to activate your ResearchIQ workspace:</p>"
+        f"<p style='margin:24px 0;'><a href='{verify_url}' style='background:#16A34A;color:#ffffff;"
+        f"text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;display:inline-block;'>"
+        f"Verify Email Address</a></p>"
+        f"<p style='color:#64748b;font-size:12px;'>Or copy this link: {verify_url}</p>"
+        f"</div>"
+    )
+    return _send_email_if_configured(to_email, "Verify your ResearchIQ account", plain, html_body=html)
 
 
 def signup_user(
@@ -175,12 +221,7 @@ def signup_user(
     db.add(UserRole(user_id=user.id, role_id=role.id))
     db.commit()
 
-    verify_url = f"{settings.frontend_url}/verify-email?token={raw_verify_token}"
-    sent = _send_email_if_configured(
-        normalized_email,
-        "Verify your ResearchIQ account",
-        f"Hello {user.full_name},\n\nVerify your email by opening: {verify_url}\n",
-    )
+    sent = send_verification_email(normalized_email, user.full_name, raw_verify_token)
 
     record_audit_log(
         db,

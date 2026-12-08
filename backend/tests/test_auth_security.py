@@ -104,3 +104,52 @@ def test_weak_password_validation_returns_422_not_500(client):
     )
     assert resp.status_code == 422
     assert "uppercase" in resp.json()["detail"].lower()
+
+
+def test_smtp_verification_email_sender_uses_configured_from_address(monkeypatch):
+    from app.core.config import get_settings
+    from app.services.auth_service import send_verification_email
+
+    sent_messages = []
+
+    class DummySMTP:
+        def __init__(self, host, port, timeout=15):
+            self.host = host
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            self.logged_in = (user, password)
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "lankasrividya07@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-app-password")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "lankasrividya07@gmail.com")
+    get_settings.cache_clear()
+
+    import smtplib
+    monkeypatch.setattr(smtplib, "SMTP", DummySMTP)
+
+    try:
+        ok = send_verification_email("recipient@example.com", "Test User", "sample-verify-token")
+        assert ok is True
+        assert len(sent_messages) == 1
+        assert "lankasrividya07@gmail.com" in sent_messages[0]["From"]
+        assert sent_messages[0]["To"] == "recipient@example.com"
+    finally:
+        get_settings.cache_clear()
